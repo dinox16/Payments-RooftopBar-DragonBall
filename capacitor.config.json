@@ -1,0 +1,14 @@
+{
+  "appId": "vn.quan.tinhluong",
+  "appName": "Tính lương",
+  "webDir": "www",
+  "server": { "androidScheme": "https" },
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false,
+    "captureInput": true
+  },
+  "plugins": {
+    "CapacitorHttp": { "enabled": true }
+  }
+}

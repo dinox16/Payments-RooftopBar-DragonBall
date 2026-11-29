@@ -1,7 +1,5 @@
 'use strict';
-const fs = require('fs');
-const path = require('path');
-const crypto = require('crypto');
+const { P, sha256 } = require('./platform');
 const { normalizeShift, fmt, stripAccents } = require('./time');
 const { addDays, fridayOf, weekDays, dmy, todayIso } = require('./dates');
 const { matrixToEntries, fetchPublicCsv, fetchWithServiceAccount, readLocalFile, readTips, parseNumber } = require('./sheet');
@@ -24,8 +22,8 @@ class PayrollService {
   }
 
   async init() {
-    if (!this.db.get('SELECT 1 AS x FROM banks LIMIT 1') && this.templatePath && fs.existsSync(this.templatePath)) {
-      const banks = await X.readBankList(this.templatePath);
+    if (!this.db.get('SELECT 1 AS x FROM banks LIMIT 1') && this.templatePath && await P.exists(this.templatePath)) {
+      const banks = await X.readBankList(await P.readFile(this.templatePath));
       this.db.tx(() => { for (const b of banks) this.db.run('INSERT OR IGNORE INTO banks(name, code) VALUES (?,?)', [b.name, b.code]); });
     }
     this.db.tx(() => {
@@ -191,7 +189,7 @@ class PayrollService {
 
   async importFile(friday, file) {
     const matrix = await readLocalFile(file);
-    return this.importMatrix(friday, matrix, 'file:' + path.basename(file), null);
+    return this.importMatrix(friday, matrix, 'file:' + P.basename(file), null);
   }
 
   importMatrix(friday, matrix, source, link) {
@@ -207,7 +205,7 @@ class PayrollService {
     let count = 0;
     const raw = JSON.stringify(matrix);
     this.db.tx(() => {
-      const imp = this.db.run('INSERT INTO sheet_imports(work_week_id, source, raw_json, checksum) VALUES (?,?,?,?)', [w.id, source, raw, crypto.createHash('sha256').update(raw).digest('hex')]);
+      const imp = this.db.run('INSERT INTO sheet_imports(work_week_id, source, raw_json, checksum) VALUES (?,?,?,?)', [w.id, source, raw, sha256(raw)]);
       for (const en of entries) {
         const emp = byName.get(keyName(en.name));
         if (!emp) { unknown.push(en.name); continue; }
@@ -273,18 +271,19 @@ class PayrollService {
     return this.db.all('SELECT d.*, e.sheet_name FROM deductions d JOIN employees e ON e.id=d.employee_id WHERE d.work_week_id=? ORDER BY e.sheet_name COLLATE NOCASE, d.id', [w.id]);
   }
 
-  /** d = { id?, employeeId, dayCode ('FRI'|'SAT'|'SUN'|'' = cả tuần), amount (đồng), reason } */
+  /** d = { id?, kind ('penalty'|'bonus'), employeeId, dayCode ('FRI'|'SAT'|'SUN'|'' = cả tuần), amount (đồng), reason } */
   saveDeduction(friday, d) {
     const w = this.ensureWeek(friday); this.assertEditable(w);
     const amount = Math.round(Number(d.amount));
-    if (!(amount > 0)) throw new Error('Số tiền phạt phải lớn hơn 0');
+    const kind = d.kind === 'bonus' ? 'bonus' : 'penalty';
+    if (!(amount > 0)) throw new Error('Số tiền phải lớn hơn 0');
     const reason = String(d.reason || '').trim();
-    if (!reason) throw new Error('Cần ghi lý do phạt');
+    if (!reason) throw new Error(kind === 'bonus' ? 'Cần ghi lý do thưởng' : 'Cần ghi lý do phạt');
     if (!this.db.get('SELECT 1 AS x FROM employees WHERE id=?', [d.employeeId])) throw new Error('Chọn nhân viên');
     const day = d.dayCode ? weekDays(w.week_start).find((x) => x.code === d.dayCode) : null;
-    const vals = [d.employeeId, day ? day.date : null, amount, reason];
-    if (d.id) this.db.run('UPDATE deductions SET employee_id=?, work_date=?, amount=?, reason=? WHERE id=? AND work_week_id=?', [...vals, d.id, w.id]);
-    else this.db.run('INSERT INTO deductions(employee_id, work_date, amount, reason, work_week_id) VALUES (?,?,?,?,?)', [...vals, w.id]);
+    const vals = [d.employeeId, day ? day.date : null, amount, reason, kind];
+    if (d.id) this.db.run('UPDATE deductions SET employee_id=?, work_date=?, amount=?, reason=?, kind=? WHERE id=? AND work_week_id=?', [...vals, d.id, w.id]);
+    else this.db.run('INSERT INTO deductions(employee_id, work_date, amount, reason, kind, work_week_id) VALUES (?,?,?,?,?,?)', [...vals, w.id]);
     this.invalidateDraft(w.id);
     return this.getWeek(friday);
   }
@@ -525,21 +524,23 @@ class PayrollService {
     if (errors.length) { const e = new Error('Chưa xuất được file:\n• ' + errors.join('\n• ')); e.details = errors; throw e; }
     const w = data.week;
     const s = this.getSettings();
-    const folder = path.join(s.export_folder, w.week_start.slice(0, 4));
-    fs.mkdirSync(folder, { recursive: true });
+    const folder = P.join(s.export_folder, w.week_start.slice(0, 4));
+    await P.mkdir(folder);
     const run = data.run;
-    const result = { items: run.items, shiftRows: this.shiftRowsForExport(w), qrs: await this.buildQrs(run, w, s.remark_format, 'buffer') };
-    const payrollFile = await X.writePayrollFile(folder, w, result);
+    const result = { items: run.items, shiftRows: this.shiftRowsForExport(w), qrs: await this.buildQrs(run, w, s.remark_format, 'dataUrl') };
+    const payroll = await X.writePayrollFile(folder, w, result);
+    const payrollFile = payroll.file;
     // Chỉ người có tài khoản và nhận > 0 mới vào danh sách chuyển khoản
     const transferRows = run.items.filter((i) => i.totalAmount > 0 && i.account).map((i) => ({ holder: i.account.account_holder, accountNumber: i.account.account_number, bankName: i.account.bank_name, bankCode: i.account.bank_code, amount: i.totalAmount }));
-    let transferFile;
+    let transfer;
     try {
-      transferFile = await X.writeTransferFile(folder, w, transferRows, this.templatePath, s.remark_format);
-    } catch (e) { fs.rmSync(payrollFile, { force: true }); throw e; }
+      transfer = await X.writeTransferFile(folder, w, transferRows, await P.readFile(this.templatePath), s.remark_format);
+    } catch (e) { await P.remove(payrollFile); throw e; }
+    const transferFile = transfer.file;
     this.db.tx(() => {
       this.db.run("UPDATE payroll_runs SET status='final', locked_at=CURRENT_TIMESTAMP WHERE id=?", [run.id]);
-      this.db.run('INSERT INTO payroll_exports(payroll_run_id, kind, file_name, file_path, sha256) VALUES (?,?,?,?,?)', [run.id, 'payroll', path.basename(payrollFile), payrollFile, X.sha256(payrollFile)]);
-      this.db.run('INSERT INTO payroll_exports(payroll_run_id, kind, file_name, file_path, sha256) VALUES (?,?,?,?,?)', [run.id, 'bank_transfer', path.basename(transferFile), transferFile, X.sha256(transferFile)]);
+      this.db.run('INSERT INTO payroll_exports(payroll_run_id, kind, file_name, file_path, sha256) VALUES (?,?,?,?,?)', [run.id, 'payroll', P.basename(payrollFile), payrollFile, payroll.sha256]);
+      this.db.run('INSERT INTO payroll_exports(payroll_run_id, kind, file_name, file_path, sha256) VALUES (?,?,?,?,?)', [run.id, 'bank_transfer', P.basename(transferFile), transferFile, transfer.sha256]);
       for (const it of run.items) {
         const att = it.lines.find((l) => l.code === 'ATTENDANCE');
         if (att) this.db.run('UPDATE attendance_periods SET paid_in_run_id=? WHERE employee_id=? AND cycle_end=?', [run.id, it.employeeId, att.date]);
@@ -561,7 +562,7 @@ class PayrollService {
         if (!a.bank_bin) throw new Error('Ngân hàng này chưa có mã VietQR');
         const payload = buildPayload({ bin: a.bank_bin, account: a.account_number, amount: it.totalAmount, remark });
         const opt = { errorCorrectionLevel: 'M', margin: 2, width: 320 };
-        row.qr = format === 'buffer' ? await QRCode.toBuffer(payload, opt) : await QRCode.toDataURL(payload, opt);
+        row.qr = await QRCode.toDataURL(payload, opt);
       } catch (e) { row.error = e.message; }
       out.push(row);
     }
@@ -606,10 +607,12 @@ class PayrollService {
       .map((r) => [r.sheet_name, dmy(r.work_date), STATUS_LABEL[r.status] || r.status, fmt(r.in_minute), fmt(r.out_minute), r.worked_minutes / 60]);
   }
 
-  history() {
+  async history() {
     const runs = this.db.all("SELECT r.*, w.week_start, w.week_end FROM payroll_runs r JOIN work_weeks w ON w.id=r.work_week_id WHERE r.status IN ('final','void') ORDER BY w.week_start DESC, r.id DESC");
     const ex = this.db.all('SELECT * FROM payroll_exports');
-    return runs.map((r) => ({ ...r, exports: ex.filter((x) => x.payroll_run_id === r.id).map((x) => ({ ...x, exists: fs.existsSync(x.file_path) })), people: this.db.get('SELECT COUNT(*) AS n FROM payroll_items WHERE payroll_run_id=? AND total_amount>0', [r.id]).n }));
+    const out = runs.map((r) => ({ ...r, exports: ex.filter((x) => x.payroll_run_id === r.id).map((x) => ({ ...x, exists: null })), people: this.db.get('SELECT COUNT(*) AS n FROM payroll_items WHERE payroll_run_id=? AND total_amount>0', [r.id]).n }));
+    for (const r of out) for (const x of r.exports) x.exists = await P.exists(x.file_path);
+    return out;
   }
 }
 

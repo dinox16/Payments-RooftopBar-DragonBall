@@ -1,7 +1,7 @@
 {
   "name": "tinh-luong",
   "productName": "Tinh Luong",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Ứng dụng tính lương tuần cho quán",
   "main": "main.js",
   "author": "Gia Khanh",
@@ -13,12 +13,20 @@
     "release": "node build/bundle.js && electron-builder --win nsis --x64 --publish always"
   },
   "devDependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/app": "^6.0.2",
+    "@capacitor/cli": "^6.2.0",
+    "@capacitor/core": "^6.2.0",
+    "@capacitor/filesystem": "^6.0.2",
+    "@capacitor/share": "^6.0.3",
     "electron": "33.2.1",
     "electron-builder": "25.1.8",
     "electron-updater": "^6.3.9",
     "esbuild": "^0.24.0",
     "exceljs": "4.4.0",
+    "js-sha256": "^0.11.0",
     "papaparse": "5.4.1",
+    "path-browserify": "^1.0.1",
     "qrcode": "^1.5.4",
     "resedit": "^2.0.3",
     "sql.js": "1.12.0"

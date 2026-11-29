@@ -334,3 +334,26 @@ test('chuyên cần: tuần thiếu dữ liệu → admin tích Đủ / Không �
   const mid = svc.getWeek('2026-10-30').attendance.find((a) => a.name === 'Phương');
   assert.equal(mid.status, 'not_due'); assert.equal(mid.weekInCycle, 3);
 });
+
+test('tiền thưởng cộng vào tổng nhận; lương theo ngày cộng lại bằng tổng', async () => {
+  const { svc } = await freshService();
+  for (const e of svc.listEmployees()) svc.saveEmployee({ ...e, hourly_rate: 25000 });
+  svc.importMatrix(FRI, SHEET, 'test', null);
+  const an = empId(svc, 'An');
+  const before = svc.calculate(FRI).run.items.find((i) => i.name === 'An').totalAmount;
+  svc.saveDeduction(FRI, { kind: 'bonus', employeeId: an, dayCode: '', amount: 100000, reason: 'Làm tốt tuần này' });
+  svc.saveDeduction(FRI, { kind: 'penalty', employeeId: an, dayCode: 'SUN', amount: 30000, reason: 'Đi trễ' });
+  const w = svc.calculate(FRI);
+  const it = w.run.items.find((i) => i.name === 'An');
+  assert.equal(it.totalAmount, before + 100000 - 30000);
+  assert.equal(it.lines.find((l) => l.code === 'BONUS').amount, 100000);
+  assert.equal(w.deductions.find((d) => d.kind === 'bonus').amount, 100000);
+  // Mỗi dòng tiền gắn với 1 ngày hoặc "cả tuần"; cộng các ngày + cả tuần = tổng nhận
+  const days = w.days.map((d) => d.date);
+  const byDay = {};
+  for (const l of it.lines) { const k = !l.date || l.code === 'ATTENDANCE' || !days.includes(l.date) ? 'WEEK' : l.date; byDay[k] = (byDay[k] || 0) + l.amount; }
+  assert.equal(Object.values(byDay).reduce((a, b) => a + b, 0), it.totalAmount);
+  assert.equal(byDay.WEEK, 100000);
+  assert.ok(byDay['2026-11-06'] > 0 && byDay['2026-11-08'] > 0);
+  assert.throws(() => svc.saveDeduction(FRI, { kind: 'bonus', employeeId: an, amount: 5000, reason: '' }), /lý do thưởng/);
+});

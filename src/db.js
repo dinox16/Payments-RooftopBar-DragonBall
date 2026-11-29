@@ -1,6 +1,4 @@
 'use strict';
-const fs = require('fs');
-const path = require('path');
 const initSqlJs = require('sql.js');
 
 const SCHEMA = `
@@ -160,6 +158,7 @@ CREATE TABLE IF NOT EXISTS deductions (
   work_date    TEXT,                          -- NULL = phạt cả tuần
   amount       INTEGER NOT NULL CHECK (amount > 0),
   reason       TEXT NOT NULL,
+  kind         TEXT NOT NULL DEFAULT 'penalty',  -- penalty = trừ, bonus = thưởng
   created_at   TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -232,19 +231,30 @@ const DEFAULT_SETTINGS = {
 };
 
 class Database {
+  /**
+   * Máy tính: open(filePath) đọc/ghi file bằng fs.
+   * Điện thoại: open(null, { bytes, persist, wasmBinary }) — bytes là dữ liệu đã giải mã, persist(bytes) được gọi mỗi lần lưu.
+   */
   static async open(filePath, opts = {}) {
-    const wasmPath = opts.wasmPath || path.join(path.dirname(require.resolve('sql.js')), 'sql-wasm.wasm');
-    const SQL = await initSqlJs({ wasmBinary: fs.readFileSync(wasmPath) });
-    const exists = filePath && fs.existsSync(filePath);
-    const raw = exists ? new SQL.Database(fs.readFileSync(filePath)) : new SQL.Database();
-    const db = new Database(raw, filePath);
+    let wasmBinary = opts.wasmBinary;
+    if (!wasmBinary) {
+      const fs = require('fs'); const path = require('path');
+      wasmBinary = fs.readFileSync(opts.wasmPath || path.join(path.dirname(require.resolve('sql.js')), 'sql-wasm.wasm'));
+    }
+    const SQL = await initSqlJs({ wasmBinary });
+    let bytes = opts.bytes || null;
+    if (!bytes && filePath && require('fs').existsSync(filePath)) bytes = require('fs').readFileSync(filePath);
+    const exists = !!bytes;
+    const raw = exists ? new SQL.Database(bytes) : new SQL.Database();
+    const db = new Database(raw, filePath, opts.persist);
     db.migrate(!exists);
     return db;
   }
 
-  constructor(raw, filePath) {
+  constructor(raw, filePath, persist) {
     this.raw = raw;
     this.filePath = filePath;
+    this.persist = persist || null;
     this.inTx = 0;
   }
 
@@ -253,6 +263,8 @@ class Database {
     // Bản 1.1: mã BIN cho VietQR và đánh dấu đã chuyển tiền
     this.addColumn('banks', 'bin', 'TEXT');
     this.addColumn('payroll_items', 'paid_at', 'TEXT');
+    // Bản 1.6: tiền thưởng dùng chung bảng với tiền phạt
+    this.addColumn('deductions', 'kind', "TEXT NOT NULL DEFAULT 'penalty'");
     // Bản 1.3: "Tai nạn nhỏ" đổi tên thành "Sự cố"
     this.raw.run("UPDATE allowance_types SET name='Sự cố (cắt dao, bỏng nhẹ)' WHERE code='INJURY' AND name LIKE 'Tai n%'");
     // Bản 1.2: cài đặt tip cho database cũ
@@ -324,10 +336,13 @@ class Database {
   }
 
   save() {
-    if (!this.filePath) return;
-    const data = Buffer.from(this.raw.export());
+    if (!this.filePath && !this.persist) return;
+    const bytes = this.raw.export();
     // sql.js export() tắt foreign_keys, bật lại sau mỗi lần ghi
     this.raw.exec('PRAGMA foreign_keys = ON;');
+    if (this.persist) { this.persist(bytes); return; }
+    const fs = require('fs'); const path = require('path');
+    const data = Buffer.from(bytes);
     const tmp = this.filePath + '.tmp';
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
     fs.writeFileSync(tmp, data);

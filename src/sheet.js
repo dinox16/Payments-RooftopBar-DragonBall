@@ -1,7 +1,4 @@
 'use strict';
-const crypto = require('crypto');
-const fs = require('fs');
-const path = require('path');
 const Papa = require('papaparse');
 const ExcelJS = require('exceljs');
 
@@ -59,6 +56,7 @@ async function fetchPublicCsv(link, fetchImpl = fetch) {
 function base64url(buf) { return Buffer.from(buf).toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_'); }
 
 async function serviceAccountToken(keyFile, fetchImpl = fetch) {
+  const fs = require('fs'); const crypto = require('crypto');
   const key = JSON.parse(fs.readFileSync(keyFile, 'utf8'));
   const now = Math.floor(Date.now() / 1000);
   const header = base64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
@@ -74,6 +72,7 @@ async function serviceAccountToken(keyFile, fetchImpl = fetch) {
 }
 
 async function fetchWithServiceAccount(link, keyFile, fetchImpl = fetch) {
+  const fs = require('fs');
   if (!keyFile || !fs.existsSync(keyFile)) throw new Error('Chưa chọn file JSON của service account trong Cài đặt.');
   const { id, gid } = parseLink(link);
   const { token, email } = await serviceAccountToken(keyFile, fetchImpl);
@@ -100,6 +99,7 @@ function cellValue(v) {
 }
 
 async function readLocalFile(file) {
+  const fs = require('fs'); const path = require('path');
   const ext = path.extname(file).toLowerCase();
   if (ext === '.csv') return Papa.parse(fs.readFileSync(file, 'utf8'), { skipEmptyLines: false }).data;
   const wb = new ExcelJS.Workbook();

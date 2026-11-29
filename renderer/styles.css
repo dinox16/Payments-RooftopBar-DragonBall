@@ -194,3 +194,130 @@ legend { font-size: 12.5px; font-weight: 600; padding: 0 4px; }
 .attw select.att-miss { border-color: #e2b25a; background: #fff8e8; }
 .att-ok { color: var(--accent); font-weight: 600; font-size: 13px; padding: 3px 0; }
 .att-bad { color: var(--err); font-weight: 600; font-size: 13px; padding: 3px 0; }
+
+/* Bản 1.6 */
+.pos { color: var(--accent); }
+.seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 6px; overflow: hidden; margin-left: auto; }
+.seg button { all: unset; cursor: pointer; padding: 5px 12px; font-size: 13px; }
+.seg button.on { background: var(--accent); color: #fff; font-weight: 600; }
+.warn-tag { background: var(--warn-soft); color: var(--warn); }
+
+.daytotals { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.daytotals > div { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; display: flex; flex-direction: column; min-width: 130px; }
+.daytotals small { color: var(--muted); font-size: 12px; }
+.daytotals b { font-size: 17px; font-variant-numeric: tabular-nums; }
+.daytotals .all { border-color: var(--accent); background: var(--accent-soft); }
+
+/* ================= Điện thoại / màn hình hẹp (bản 1.6) ================= */
+.scards, .rcards, .ecards, .hcards { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
+.scard, .rcard, .ecard { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.scard.dim, .ecard.dim { opacity: .6; }
+.scard-head, .rcard-head, .ecard-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.scard-head b, .rcard-head b, .ecard-head b { font-size: 16px; }
+.scard-head span { margin-left: auto; color: var(--muted); font-weight: 600; }
+.sday { display: flex; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); align-items: flex-start; }
+.sday .dl { width: 30px; flex: none; font-weight: 700; color: var(--muted); padding-top: 2px; }
+.sday > div { flex: 1; min-width: 0; }
+.sday .ev { flex-wrap: wrap; white-space: normal; gap: 8px; }
+.rtotal { margin-left: auto; font-size: 18px; font-weight: 750; font-variant-numeric: tabular-nums; }
+.rsub { color: var(--muted); font-size: 13px; }
+.rgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 6px; margin-top: 8px; }
+.rgrid > div { background: #faf9f6; border-radius: 6px; padding: 6px 8px; display: flex; flex-direction: column; }
+.rgrid small { color: var(--muted); font-size: 11.5px; }
+.rgrid b { font-variant-numeric: tabular-nums; }
+.rchips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.rchips span { background: #f1f0ec; border-radius: 999px; padding: 2px 9px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.rlines { margin-top: 10px; border-top: 1px dashed var(--line-strong); padding-top: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.rlines > div { display: flex; gap: 10px; justify-content: space-between; }
+.rlines b { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.erate { margin-left: auto; font-weight: 600; }
+.etags { margin-bottom: 4px; }
+.eacc { color: var(--muted); font-size: 13px; }
+
+@media (max-width: 760px) {
+  body { display: block; font-size: 15px; }
+  .side { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; flex-direction: row; padding: 0 0 env(safe-area-inset-bottom); height: calc(60px + env(safe-area-inset-bottom)); }
+  .brand, .side-foot { display: none; }
+  nav { flex-direction: row; width: 100%; gap: 0; }
+  nav button { flex: 1; flex-direction: column; gap: 2px; padding: 8px 0; font-size: 11.5px; justify-content: center; border-radius: 0; }
+  nav button.active { box-shadow: inset 0 3px 0 #3fbf93; }
+  .ico { font-size: 18px; width: auto; }
+  main { padding: 14px 12px calc(150px + env(safe-area-inset-bottom)); }
+  h1 { font-size: 20px; }
+  .head { gap: 8px; margin-bottom: 12px; }
+  .head .spacer { display: none; }
+  .weeknav { width: 100%; }
+  .weeknav .range { flex: 1; min-width: 0; font-size: 15px; }
+  .weeknav input[type=date] { display: none; }
+  .card { padding: 14px 12px; border-radius: 10px; }
+  .row { gap: 8px; }
+  .row > .grow, .row > input, .row > .btn { flex: 1 1 100%; }
+  .btn { min-height: 42px; padding: 8px 14px; }
+  .btn.big { font-size: 15px; }
+  input[type=text], input[type=number], input[type=date], input:not([type]), select { min-height: 42px; font-size: 16px; }
+  .tips { grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .grid2, .amounts { grid-template-columns: 1fr; }
+  .amounts input { text-align: left; }
+  .daytotals { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .daytotals > div { min-width: 0; }
+  .daytotals .all { grid-column: 1 / -1; }
+  .seg { margin-left: auto; }
+  .actionbar { left: 0; bottom: calc(60px + env(safe-area-inset-bottom)); padding: 10px 12px; gap: 8px; flex-wrap: wrap; }
+  .actionbar .spacer { display: none; }
+  .actionbar .btn.big { flex: 1; }
+  .actionbar .files { width: 100%; }
+  .actionbar .sum b { font-size: 17px; }
+  .updatebar { left: 12px; right: 12px; top: 10px; flex-wrap: wrap; }
+  .toast { left: 12px; right: 12px; bottom: calc(140px + env(safe-area-inset-bottom)); }
+  /* Thưởng/phạt, chuyên cần: bảng xếp dọc */
+  .card table, .card tbody, .card tr, .card td { display: block; width: auto !important; }
+  .card tr { padding: 10px 0; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; }
+  .card tr:last-child { border-bottom: none; }
+  .card td { border: none; padding: 0; text-align: left; }
+  .card td.num { text-align: right; }
+  .card thead { display: none; }
+  .attw { min-width: 0; flex: 1 1 40%; }
+  /* QR: dọc, mã to vừa màn hình */
+  .qrflow-body { flex-direction: column; align-items: stretch; gap: 14px; }
+  .qrbig { width: min(78vw, 300px); height: min(78vw, 300px); align-self: center; }
+  .qrname { font-size: 20px; }
+  .qramt { font-size: 28px; }
+  .qrbtns { flex-direction: column; }
+  .qrbtns .btn { width: 100%; }
+  /* Hộp thoại toàn màn hình */
+  dialog { width: 100vw; max-width: 100vw; height: 100%; max-height: 100%; margin: 0; border-radius: 0; }
+  dialog form { display: flex; flex-direction: column; min-height: 100%; }
+  .dlg-body { grid-template-columns: 1fr; flex: 1; overflow: auto; }
+  .dlg-foot { position: sticky; bottom: 0; background: #fff; padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
+  .dlg-foot .btn { flex: 1; }
+  .check { font-size: 15px; }
+  .check input[type=number] { width: 120px !important; }
+}
+
+/* ================= Màn hình khoá (app Android) ================= */
+body.locked > :not(#lock) { visibility: hidden; }
+#lock { position: fixed; inset: 0; z-index: 100; background: var(--side); color: #fff; display: grid; place-items: center; padding: env(safe-area-inset-top) 16px env(safe-area-inset-bottom); }
+#lock[hidden] { display: none; }
+.lock-box { width: min(340px, 100%); display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.lock-box .logo { width: 56px; height: 56px; font-size: 28px; border-radius: 14px; }
+.lock-box h2 { font-size: 20px; margin: 0; color: #fff; }
+.pin-dots { display: flex; gap: 12px; min-height: 16px; }
+.pin-dots i { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #8fa196; }
+.pin-dots i.on { background: #3fbf93; border-color: #3fbf93; }
+.lock-msg { min-height: 20px; font-size: 13.5px; color: #f0b9b4; text-align: center; }
+.pin-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; width: 100%; }
+.pin-pad button { all: unset; height: 64px; border-radius: 14px; background: #26382f; color: #fff; font-size: 24px; font-weight: 600; text-align: center; cursor: pointer; }
+.pin-pad button:active { background: #3a5245; }
+.pin-pad button[data-act=ok] { background: var(--accent); font-size: 18px; }
+.lock-link { all: unset; color: #8fa196; font-size: 14px; cursor: pointer; padding: 6px; }
+
+@media (max-width: 760px) {
+  .tips { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .tip input { width: 100%; }
+  .tip .hint { font-size: 11.5px; }
+  .step button { padding: 6px 11px; font-size: 15px; }
+  .step span { padding: 6px 6px; }
+  .ev select { width: auto; min-height: 34px; font-size: 13px; }
+  .actionbar .pill { order: -1; }
+  .file { padding: 10px 12px; }
+}

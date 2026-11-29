@@ -1,6 +1,14 @@
 node_modules/
-dist/
-app/
-scratch/
+/dist/
+/app/
+/scratch/
 *.db
 *.log
+/www/
+*.jks
+*.keystore
+*.apk
+android/app/release/
+android/.gradle/
+android/app/build/
+android/build/

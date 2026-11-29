@@ -146,10 +146,12 @@ function calculateWeek(input) {
       if (s.status !== 'worked' || !t || !t.share) continue;
       lines.push({ shiftId: s.id, date: s.work_date, code: 'TIP', description: `${DAY_LABEL[s.day_code]} ${dm(s.work_date)} tip mỗi người`, quantity: 1, unit: t.share, amount: t.share });
     }
-    // Tiền phạt: số âm, trừ vào tổng nhận
+    // Thưởng (cộng) và phạt (trừ) do admin nhập
     for (const d of (input.deductionsByEmp || {})[emp.id] || []) {
       const when = d.work_date ? `${DAY_LABEL[d.day_code] || ''} ${dm(d.work_date)} `.trimStart() : 'Cả tuần ';
-      lines.push({ shiftId: null, date: d.work_date || null, code: 'PENALTY', description: `${when}phạt: ${d.reason}`, quantity: 1, unit: -d.amount, amount: -d.amount, deductionId: d.id });
+      const bonus = d.kind === 'bonus';
+      const amt = bonus ? d.amount : -d.amount;
+      lines.push({ shiftId: null, date: d.work_date || null, code: bonus ? 'BONUS' : 'PENALTY', description: `${when}${bonus ? 'thưởng' : 'phạt'}: ${d.reason}`, quantity: 1, unit: amt, amount: amt, deductionId: d.id });
     }
     const att = attendanceByEmp && attendanceByEmp[emp.id];
     if (att) {

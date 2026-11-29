@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Tính lương</string>
+    <string name="title_activity_main">Tính lương</string>
+    <string name="package_name">vn.quan.tinhluong</string>
+    <string name="custom_url_scheme">vn.quan.tinhluong</string>
+</resources>

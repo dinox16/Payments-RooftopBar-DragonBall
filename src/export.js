@@ -1,8 +1,6 @@
 'use strict';
-const fs = require('fs');
-const path = require('path');
-const crypto = require('crypto');
 const ExcelJS = require('exceljs');
+const { P, sha256: sha256Of } = require('./platform');
 const { dmy, dm } = require('./dates');
 const { stripAccents } = require('./time');
 const { sumByCode } = require('./engine');
@@ -10,18 +8,25 @@ const { sumByCode } = require('./engine');
 const COLUMNS = [
   ['BASE', 'Lương giờ'], ['NIGHT', 'Ca 22h30–24h'], ['MEAL', 'Tiền ăn'], ['FUEL', 'Tiền xăng'],
   ['FIXED_DAILY', 'Cộng cố định'], ['RAIN_PARTIAL', 'Mưa ướt 1 phần'], ['RAIN_FULL', 'Mưa ướt toàn thân'],
-  ['CARRY', 'Bưng đồ'], ['INJURY', 'Sự cố'], ['PENALTY', 'Tiền phạt'], ['TIP', 'Tip'], ['ATTENDANCE', 'Chuyên cần'],
+  ['CARRY', 'Bưng đồ'], ['INJURY', 'Sự cố'], ['BONUS', 'Tiền thưởng'], ['PENALTY', 'Tiền phạt'], ['TIP', 'Tip'], ['ATTENDANCE', 'Chuyên cần'],
 ];
 const MONEY = '#,##0';
 
 function weekLabel(week) { return `${dmy(week.week_start, '-')}_${dmy(week.week_end, '-')}`; }
 
 /** Tên file không trùng: thêm _v2, _v3… nếu đã có. */
-function uniquePath(folder, base) {
-  let p = path.join(folder, base + '.xlsx');
+async function uniquePath(folder, base) {
+  let p = P.join(folder, base + '.xlsx');
   let v = 2;
-  while (fs.existsSync(p)) { p = path.join(folder, `${base}_v${v}.xlsx`); v++; }
+  while (await P.exists(p)) { p = P.join(folder, `${base}_v${v}.xlsx`); v++; }
   return p;
+}
+
+async function saveWorkbook(wb, folder, base) {
+  const file = await uniquePath(folder, base);
+  const bytes = new Uint8Array(await wb.xlsx.writeBuffer());
+  await P.writeFile(file, bytes);
+  return { file, sha256: sha256Of(bytes) };
 }
 
 function styleHeader(row, fill = 'FF1F4E79') {
@@ -79,6 +84,23 @@ async function writePayrollFile(folder, week, result) {
   wd.getColumn(5).numFmt = '0.0#'; wd.getColumn(6).numFmt = MONEY; wd.getColumn(7).numFmt = MONEY;
   wd.autoFilter = { from: 'A1', to: 'G1' };
 
+  // Sheet lương theo từng ngày
+  const days = [0, 1, 2].map((i) => { const d = new Date(week.week_start + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + i); return d.toISOString().slice(0, 10); });
+  const wn = wb.addWorksheet('Theo ngày', { views: [{ state: 'frozen', ySplit: 1, xSplit: 1 }] });
+  const nh = wn.getRow(1); nh.values = ['Tên', ...days.map((d, i) => `${['T6', 'T7', 'CN'][i]} ${dm(d)}`), 'Cả tuần', 'Tổng nhận']; styleHeader(nh);
+  for (const it of paid) {
+    const by = { WEEK: 0 };
+    for (const l of it.lines) {
+      const k = !l.date || l.code === 'ATTENDANCE' || !days.includes(l.date) ? 'WEEK' : l.date;
+      by[k] = (by[k] || 0) + l.amount;
+    }
+    wn.addRow([it.name, ...days.map((d) => by[d] || 0), by.WEEK || 0, it.totalAmount]);
+  }
+  const nl = 1 + paid.length;
+  const nt = wn.addRow(['TỔNG TRẢ', ...[2, 3, 4, 5, 6].map((c) => (paid.length ? { formula: `SUM(${wn.getColumn(c).letter}2:${wn.getColumn(c).letter}${nl})` } : 0))]);
+  nt.font = { bold: true };
+  wn.columns.forEach((c, i) => { c.width = i === 0 ? 14 : 14; if (i > 0) c.numFmt = MONEY; });
+
   // Sheet ca làm
   const wc = wb.addWorksheet('Ca làm');
   const ch = wc.getRow(1); ch.values = ['Tên', 'Ngày', 'Trạng thái', 'Vào', 'Ra', 'Giờ']; styleHeader(ch);
@@ -96,13 +118,11 @@ async function writePayrollFile(folder, week, result) {
       r.getCell(4).numFmt = '@'; r.getCell(5).numFmt = MONEY;
       r.height = 135;
       r.alignment = { vertical: 'middle', wrapText: true };
-      if (q.qr) wq.addImage(wb.addImage({ buffer: q.qr, extension: 'png' }), { tl: { col: 6.1, row: i + 1.05 }, ext: { width: 170, height: 170 } });
+      if (q.qr) wq.addImage(wb.addImage({ base64: q.qr, extension: 'png' }), { tl: { col: 6.1, row: i + 1.05 }, ext: { width: 170, height: 170 } });
     });
   }
 
-  const file = uniquePath(folder, `BangLuong_${weekLabel(week)}`);
-  await wb.xlsx.writeFile(file);
-  return file;
+  return saveWorkbook(wb, folder, `BangLuong_${weekLabel(week)}`);
 }
 
 /** ExcelJS tách validation theo từng ô rồi gộp lại sai; gom lại thành đúng các vùng gốc của mẫu. */
@@ -130,9 +150,9 @@ function remarkFor(format, week) {
 }
 
 /** rows: [{holder, accountNumber, bankName, amount}] */
-async function writeTransferFile(folder, week, rows, templatePath, remarkFormat) {
+async function writeTransferFile(folder, week, rows, templateBytes, remarkFormat) {
   const wb = new ExcelJS.Workbook();
-  await wb.xlsx.readFile(templatePath);
+  await wb.xlsx.load(templateBytes);
   const ws = wb.getWorksheet('Sheet1') || wb.worksheets[0];
   fixValidations(ws);
   const remark = remarkFor(remarkFormat, week);
@@ -150,15 +170,13 @@ async function writeTransferFile(folder, week, rows, templatePath, remarkFormat)
     ws.getCell('G' + r).value = 'VND';
     ws.getCell('H' + r).value = remark;
   });
-  const file = uniquePath(folder, `DanhSachThanhToan_${weekLabel(week)}`);
-  await wb.xlsx.writeFile(file);
-  return file;
+  return saveWorkbook(wb, folder, `DanhSachThanhToan_${weekLabel(week)}`);
 }
 
 /** Đọc danh sách ngân hàng từ sheet "Danh sách ngân hàng" của file mẫu. */
-async function readBankList(templatePath) {
+async function readBankList(templateBytes) {
   const wb = new ExcelJS.Workbook();
-  await wb.xlsx.readFile(templatePath);
+  await wb.xlsx.load(templateBytes);
   const ws = wb.getWorksheet('Danh sách ngân hàng');
   const out = new Map();
   ws.eachRow((row, r) => {
@@ -170,7 +188,7 @@ async function readBankList(templatePath) {
   return [...out].map(([name, code]) => ({ name, code }));
 }
 
-function sha256(file) { return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'); }
+
 
 /** File mẫu để bạn điền tài khoản nhân viên rồi nhập vào app. */
 async function writeAccountImportTemplate(file, employees, banks) {
@@ -212,4 +230,4 @@ async function readAccountImport(file) {
   return rows;
 }
 
-module.exports = { writePayrollFile, writeTransferFile, readBankList, sha256, remarkFor, writeAccountImportTemplate, readAccountImport, COLUMNS };
+module.exports = { writePayrollFile, writeTransferFile, readBankList, remarkFor, writeAccountImportTemplate, readAccountImport, COLUMNS };

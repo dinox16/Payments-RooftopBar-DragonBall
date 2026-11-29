@@ -72,7 +72,7 @@ function tlv(id, value) {
 
 function crc16(str) {
   let crc = 0xffff;
-  for (const b of Buffer.from(str, 'utf8')) {
+  for (const b of new TextEncoder().encode(str)) {
     crc ^= b << 8;
     for (let i = 0; i < 8; i++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
   }
