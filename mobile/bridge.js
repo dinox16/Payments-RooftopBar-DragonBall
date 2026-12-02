@@ -48,8 +48,19 @@ window.fetch = (input, init) => {
 // ---------- file trong thư mục Documents ----------
 const doc = { directory: Directory.Documents };
 async function fsExists(path) { try { await Filesystem.stat({ path, ...doc }); return true; } catch (_) { return false; } }
-async function fsRead(path) { const r = await Filesystem.readFile({ path, ...doc }); return typeof r.data === 'string' ? b64.dec(r.data) : new Uint8Array(await r.data.arrayBuffer()); }
-async function fsWrite(path, bytes) { await Filesystem.writeFile({ path, data: b64.enc(bytes), recursive: true, ...doc }); }
+// Đổi byte <-> base64 bằng Blob/FileReader của trình duyệt: chạy ngoài luồng giao diện, không làm khựng màn hình
+function toBase64(bytes) {
+  return new Promise((ok, bad) => {
+    const r = new FileReader();
+    r.onload = () => ok(String(r.result).slice(String(r.result).indexOf(',') + 1));
+    r.onerror = () => bad(r.error);
+    r.readAsDataURL(new Blob([bytes]));
+  });
+}
+// Đọc chỉ chạy khi mở app nên giải mã base64 trực tiếp (CSP của app chặn fetch dữ liệu data:)
+async function fromBase64(str) { return b64.dec(str); }
+async function fsRead(path) { const r = await Filesystem.readFile({ path, ...doc }); return typeof r.data === 'string' ? fromBase64(r.data) : new Uint8Array(await r.data.arrayBuffer()); }
+async function fsWrite(path, bytes) { await Filesystem.writeFile({ path, data: await toBase64(bytes), recursive: true, ...doc }); }
 
 setPlatform({
   name: 'android',
@@ -100,18 +111,29 @@ let rawDataKey = null;
 let readyResolve;
 const ready = new Promise((r) => { readyResolve = r; });
 let saveTimer = null;
-let pendingBytes = null;
+let pendingGetter = null;
+let writing = Promise.resolve();
+const SAVE_IDLE_MS = 1500;
 
-function persist(bytes) {
-  pendingBytes = bytes;
+// Có thay đổi: đợi người dùng ngừng thao tác 1,5 giây rồi mới mã hoá và ghi (ghi 1 lần thay vì mỗi lần bấm)
+function persist(getBytes) {
+  pendingGetter = getBytes;
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(flush, 250);
+  saveTimer = setTimeout(() => { flush(); }, SAVE_IDLE_MS);
 }
-async function flush() {
-  if (!pendingBytes || !dataKey) return;
-  const bytes = pendingBytes; pendingBytes = null;
-  await fsWrite(DB_FILE, await aesEncrypt(dataKey, bytes));
+function flush() {
+  clearTimeout(saveTimer);
+  if (!pendingGetter || !dataKey) return writing;
+  const getBytes = pendingGetter; pendingGetter = null;
+  writing = writing.then(async () => {
+    const bytes = getBytes();
+    await fsWrite(DB_FILE, await aesEncrypt(dataKey, bytes));
+  }).catch((e) => { console.error('Lưu dữ liệu lỗi', e); pendingGetter = pendingGetter || getBytes; });
+  return writing;
 }
+// Ẩn app / tắt màn hình: ghi ngay để không mất dữ liệu
+document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+window.addEventListener('pagehide', () => { flush(); });
 
 async function backupDaily() {
   if (!(await fsExists(DB_FILE))) return;
@@ -129,10 +151,12 @@ async function openData() {
   const wasm = new Uint8Array(await (await realFetch('sql-wasm.wasm')).arrayBuffer());
   const bytes = (await fsExists(DB_FILE)) ? await aesDecrypt(dataKey, await fsRead(DB_FILE)) : null;
   const db = await Database.open(null, { bytes, persist, wasmBinary: wasm });
+  window.__flushData = flush;
   svc = new PayrollService(db, { templatePath: 'asset:mau_thanh_toan.xlsx', defaultExportFolder: ROOT });
   await svc.init();
   if (!bytes) db.save();
   await backupDaily();
+  try { db.compact(); db.save(); } catch (_) { /* bỏ qua */ }
   readyResolve();
 }
 
@@ -286,6 +310,7 @@ window.api = {
     if (!ALLOWED.has(method) || ['importFile', 'importAccounts', 'exportAccountTemplate'].includes(method)) return { ok: false, error: 'Không hỗ trợ: ' + method };
     try {
       const value = await svc[method](...args);
+      if (['confirm', 'unlock', 'markPaid', 'calculate'].includes(method)) flush();
       return { ok: true, value };
     } catch (e) {
       return { ok: false, error: e.message, details: e.details || null };

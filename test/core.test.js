@@ -119,30 +119,6 @@ test('tính lương: ca đêm, tiền ăn, xăng, Bảo 80k, sự kiện', async
   assert.equal(by(item('Khoa')).MEAL, 90000);
 });
 
-test('chuyên cần: chu kỳ 4 tuần, bỏ qua tuần đóng cửa, nghỉ >1 ngày thì mất', async () => {
-  const { svc } = await freshService();
-  const phuong = empId(svc, 'Phương');
-  const chi = empId(svc, 'Chi');
-  svc.saveEmployee({ ...svc.listEmployees().find((e) => e.id === phuong), hourly_rate: 25000, first_work_date: '2026-10-09' });
-  svc.saveEmployee({ ...svc.listEmployees().find((e) => e.id === chi), hourly_rate: 25000, first_work_date: '2026-10-09' });
-  const weeks = ['2026-10-09', '2026-10-16', '2026-10-23', '2026-10-30', '2026-11-06'];
-  const full = (name) => [name, '6:00', '12:00', '6:00', '12:00', '6:00', '12:00'];
-  for (const wk of weeks) {
-    const rows = [SHEET[0], SHEET[1], full('Phương')];
-    // Chi nghỉ 2 ngày trong chu kỳ
-    rows.push(wk === '2026-10-16' ? ['Chi', 'off', '', 'off', '', '6:00', '12:00'] : full('Chi'));
-    svc.importMatrix(wk, rows, 'test', null);
-  }
-  // Tuần 23/10 quán đóng cửa → chu kỳ kết thúc ở tuần 06/11 thay vì 30/10
-  svc.setWeekClosed('2026-10-23', true);
-  let w = svc.calculate('2026-10-30');
-  assert.equal(w.run.items.find((i) => i.name === 'Phương').lines.some((l) => l.code === 'ATTENDANCE'), false);
-  w = svc.calculate('2026-11-06');
-  const att = (n) => w.run.items.find((i) => i.name === n).lines.find((l) => l.code === 'ATTENDANCE');
-  assert.equal(att('Phương').amount, 200000);
-  assert.equal(att('Chi'), undefined); // nghỉ 2 ngày → mất
-});
-
 test('xác nhận: chặn khi thiếu tài khoản, xuất 2 file khi đủ', async () => {
   const { svc, dir } = await freshService();
   for (const e of svc.listEmployees()) svc.saveEmployee({ ...e, hourly_rate: 25000 });
@@ -303,38 +279,6 @@ test('tiền xăng riêng từng nhân viên (vd. 30k/ngày), người khác v�
   assert.equal(fuel('An'), 3 * 10000);
 });
 
-test('chuyên cần: tuần thiếu dữ liệu → admin tích Đủ / Không đủ', async () => {
-  const { svc } = await freshService();
-  const phuong = empId(svc, 'Phương');
-  const chi = empId(svc, 'Chi');
-  for (const e of svc.listEmployees()) svc.saveEmployee({ ...e, hourly_rate: 25000, first_work_date: e.rules.ATTENDANCE ? '2026-10-16' : null });
-  // Chỉ có dữ liệu 2 tuần cuối của chu kỳ (30/10, 06/11); 16/10 và 23/10 trước khi dùng app
-  const full = (n) => [n, '6:00', '12:00', '6:00', '12:00', '6:00', '12:00'];
-  for (const wk of ['2026-10-30', '2026-11-06']) svc.importMatrix(wk, [SHEET[0], SHEET[1], full('Phương'), full('Chi'), full('Tâm')], 'test', null);
-  let w = svc.calculate(FRI);
-  let ov = w.attendance.find((a) => a.name === 'Phương');
-  assert.equal(ov.status, 'missing');
-  assert.deepEqual(ov.weeks.map((x) => [x.week, x.missing]), [['2026-10-16', true], ['2026-10-23', true], ['2026-10-30', false], ['2026-11-06', false]]);
-  assert.ok(w.run.issues.some((i) => i.name === 'Phương' && /tích Đủ hoặc Không đủ/.test(i.message)));
-  // Admin tích: Phương đủ cả 2 tuần; Chi đủ 1 tuần, không đủ 1 tuần
-  svc.setAttendanceOverride(FRI, phuong, '2026-10-16', 'full');
-  svc.setAttendanceOverride(FRI, phuong, '2026-10-23', 'full');
-  svc.setAttendanceOverride(FRI, chi, '2026-10-16', 'full');
-  w = svc.setAttendanceOverride(FRI, chi, '2026-10-23', 'not_full');
-  assert.equal(w.run, null); // bảng lương nháp bị huỷ, phải tính lại
-  w = svc.calculate(FRI);
-  const att = (n) => w.run.items.find((i) => i.name === n).lines.find((l) => l.code === 'ATTENDANCE');
-  assert.equal(att('Phương').amount, 200000);
-  assert.equal(att('Chi'), undefined);
-  assert.equal(w.attendance.find((a) => a.name === 'Chi').status, 'lost');
-  // Bỏ tích → lại thiếu dữ liệu
-  svc.setAttendanceOverride(FRI, phuong, '2026-10-23', null);
-  assert.equal(svc.calculate(FRI).attendance.find((a) => a.name === 'Phương').status, 'missing');
-  // Tuần giữa chu kỳ: hiện tiến độ
-  const mid = svc.getWeek('2026-10-30').attendance.find((a) => a.name === 'Phương');
-  assert.equal(mid.status, 'not_due'); assert.equal(mid.weekInCycle, 3);
-});
-
 test('tiền thưởng cộng vào tổng nhận; lương theo ngày cộng lại bằng tổng', async () => {
   const { svc } = await freshService();
   for (const e of svc.listEmployees()) svc.saveEmployee({ ...e, hourly_rate: 25000 });
@@ -356,4 +300,74 @@ test('tiền thưởng cộng vào tổng nhận; lương theo ngày cộng lạ
   assert.equal(byDay.WEEK, 100000);
   assert.ok(byDay['2026-11-06'] > 0 && byDay['2026-11-08'] > 0);
   assert.throws(() => svc.saveDeduction(FRI, { kind: 'bonus', employeeId: an, amount: 5000, reason: '' }), /lý do thưởng/);
+});
+
+// ---------- Chuyên cần theo tháng (bản 1.7) ----------
+// Lịch 2026: 15/11 là CN → trả ở tuần T6 13/11; 22/11 là CN → tuần 20/11; 18/11 là T4 → tuần T6 20/11
+async function attendanceSetup() {
+  const { svc } = await freshService();
+  const day = { 'Phương': 15, 'Chi': 22, 'Tâm': 18 };
+  for (const e of svc.listEmployees()) svc.saveEmployee({ ...e, hourly_rate: 25000, attendance_day: day[e.sheet_name] || null });
+  const full = (n) => [n, '6:00', '12:00', '6:00', '12:00', '6:00', '12:00'];
+  const weeks = ['2026-10-16', '2026-10-23', '2026-10-30', '2026-11-06', '2026-11-13', '2026-11-20'];
+  return { svc, full, weeks };
+}
+
+test('chuyên cần theo tháng: ngày 15 trả ở tuần chứa ngày 15, nghỉ ≤1 ngày thì được', async () => {
+  const { svc, full, weeks } = await attendanceSetup();
+  for (const wk of weeks) {
+    const rows = [SHEET[0], SHEET[1], full('Chi'), full('Tâm')];
+    rows.push(wk === '2026-10-23' ? ['Phương', 'off', '', '6:00', '12:00', '6:00', '12:00'] : full('Phương')); // nghỉ 1 ngày
+    svc.importMatrix(wk, rows, 'test', null);
+  }
+  for (const wk of ['2026-10-30', '2026-11-06']) {
+    const w = svc.calculate(wk);
+    assert.equal(w.run.items.find((i) => i.name === 'Phương').lines.some((l) => l.code === 'ATTENDANCE'), false, wk);
+  }
+  const w = svc.calculate('2026-11-13');
+  const ov = w.attendance.find((a) => a.name === 'Phương');
+  assert.equal(ov.status, 'eligible');
+  assert.equal(ov.cycleStart, '2026-10-15'); assert.equal(ov.cycleEnd, '2026-11-14');
+  assert.equal(ov.absent, 1);
+  assert.equal(w.run.items.find((i) => i.name === 'Phương').lines.find((l) => l.code === 'ATTENDANCE').amount, 200000);
+  // Chi chốt ngày 22: chưa tới hạn ở tuần 13/11
+  assert.equal(w.attendance.find((a) => a.name === 'Chi').status, 'not_due');
+});
+
+test('chuyên cần theo tháng: ngày 22 nghỉ 2 ngày thì mất; ngày chốt rơi vào T4 trả ở tuần sau', async () => {
+  const { svc, full, weeks } = await attendanceSetup();
+  for (const wk of weeks) {
+    const rows = [SHEET[0], SHEET[1], full('Phương'), full('Tâm')];
+    rows.push(wk === '2026-11-06' ? ['Chi', 'off', '', 'off', '', '6:00', '12:00'] : full('Chi')); // nghỉ 2 ngày trong 22/10–21/11
+    svc.importMatrix(wk, rows, 'test', null);
+  }
+  const w = svc.calculate('2026-11-20');
+  const chi = w.attendance.find((a) => a.name === 'Chi');
+  assert.equal(chi.status, 'lost'); assert.equal(chi.absent, 2);
+  assert.equal(chi.cycleStart, '2026-10-22'); assert.equal(chi.cycleEnd, '2026-11-21');
+  const tam = w.attendance.find((a) => a.name === 'Tâm');
+  assert.equal(tam.status, 'eligible'); // chốt 18/11 (T4) → trả tuần T6 20/11
+  assert.equal(tam.cycleEnd, '2026-11-17');
+  assert.equal(w.run.items.find((i) => i.name === 'Tâm').lines.find((l) => l.code === 'ATTENDANCE').amount, 200000);
+});
+
+test('chuyên cần theo tháng: tuần thiếu dữ liệu → admin tích; tuần đóng cửa không tính', async () => {
+  const { svc, full } = await attendanceSetup();
+  const phuong = empId(svc, 'Phương');
+  // Chỉ có dữ liệu từ 30/10; tuần 16/10 và 23/10 thiếu
+  for (const wk of ['2026-10-30', '2026-11-06', '2026-11-13']) svc.importMatrix(wk, [SHEET[0], SHEET[1], full('Phương')], 'test', null);
+  let w = svc.calculate('2026-11-13');
+  let ov = w.attendance.find((a) => a.name === 'Phương');
+  assert.equal(ov.status, 'missing');
+  assert.deepEqual(ov.weeks.filter((x) => x.missing).map((x) => x.week), ['2026-10-16', '2026-10-23']);
+  // 23/10 quán đóng cửa → không còn tính; 16/10 admin tích Đủ
+  svc.setWeekClosed('2026-10-23', true);
+  w = svc.setAttendanceOverride('2026-11-13', phuong, '2026-10-16', 'full');
+  w = svc.calculate('2026-11-13');
+  ov = w.attendance.find((a) => a.name === 'Phương');
+  assert.equal(ov.status, 'eligible');
+  assert.ok(!ov.weeks.some((x) => x.week === '2026-10-23'));
+  // Tích Không đủ → mất
+  svc.setAttendanceOverride('2026-11-13', phuong, '2026-10-16', 'not_full');
+  assert.equal(svc.calculate('2026-11-13').attendance.find((a) => a.name === 'Phương').status, 'lost');
 });

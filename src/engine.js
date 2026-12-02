@@ -15,56 +15,83 @@ function rateOn(rates, date) {
   return r;
 }
 
+/** Ngày chốt `day` của tháng chứa `iso` (tháng ngắn thì lấy ngày cuối tháng). */
+function anchorIn(iso, day) {
+  const y = Number(iso.slice(0, 4)); const m = Number(iso.slice(5, 7));
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return `${iso.slice(0, 8)}${String(Math.min(day, last)).padStart(2, '0')}`;
+}
+function shiftMonth(iso, n) {
+  const d = new Date(Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1 + n, 1));
+  return d.toISOString().slice(0, 10);
+}
+
 /**
- * Xét chuyên cần cho 1 nhân viên ở tuần `friday`.
- * getWeekInfo(friday) → { exists, closed, statusByDate: { 'YYYY-MM-DD': 'worked'|'off'|... } }
- * overrides = { 'YYYY-MM-DD' (thứ 6): 'full' | 'not_full' } — admin tự tích cho tuần thiếu dữ liệu.
- *   full = tuần đó đi làm đủ (0 ngày nghỉ); not_full = không đủ → mất chuyên cần chu kỳ đó.
- * Chu kỳ = 4 tuần quán mở cửa liên tiếp tính từ tuần có ngày đầu đi làm; tuần đóng cửa không đếm.
- * Luôn trả về `weeks` (các tuần của chu kỳ hiện tại tới tuần này) để giao diện hiển thị.
+ * Xét chuyên cần theo THÁNG, mỗi người một ngày chốt (vd. 15 hoặc 22).
+ * - Chu kỳ = từ ngày chốt tháng trước đến hết ngày trước ngày chốt tháng này (vd. 15/10 → 14/11).
+ * - Tiền chuyên cần trả vào tuần lương có ngày chốt; ngày chốt rơi vào T2–T5 thì trả ở tuần T6–CN ngay sau.
+ *   Tuần đó quán đóng cửa thì dời sang tuần mở cửa kế tiếp.
+ * - Ngày tính = các ngày T6, T7, CN trong chu kỳ, bỏ tuần quán đóng cửa và các ngày trước ngày bắt đầu đi làm.
+ *   Nghỉ ("off" hoặc ô trống) quá `max_absent_days` ngày thì mất.
+ * getWeekInfo(friday) → { exists, closed, statusByDate }
+ * overrides = { 'YYYY-MM-DD' (thứ 6): 'full' | 'not_full' } — admin tích cho tuần thiếu dữ liệu.
  */
 function attendanceFor(employee, friday, params, getWeekInfo, overrides = {}) {
-  const cycleWeeks = params.cycle_weeks || 4;
   const maxAbsent = params.max_absent_days ?? 1;
-  if (!employee.first_work_date) return { status: 'no_start', note: 'Chưa nhập ngày bắt đầu đi làm nên chưa xét chuyên cần' };
-  const anchor = fridayOf(employee.first_work_date);
-  if (friday < anchor) return { status: 'not_started' };
+  const day = Number(employee.attendance_day) || Number(params.default_day) || 15;
   const current = getWeekInfo(friday);
-  if (current.closed) return { status: 'closed_week' };
-  const openWeeks = [];
-  for (let w = anchor; w <= friday; w = addDays(w, 7)) {
-    const info = w === friday ? current : getWeekInfo(w);
-    if (!info.closed) openWeeks.push(w);
+  const payFriday = (anchor) => {
+    const dow = new Date(anchor + 'T00:00:00Z').getUTCDay();
+    let f = [5, 6, 0].includes(dow) ? fridayOf(anchor) : addDays(fridayOf(anchor), 7);
+    for (let i = 0; i < 8 && getWeekInfo(f).closed; i++) f = addDays(f, 7);
+    return f;
+  };
+  // Ngày chốt nào trả vào tuần này? (xét các tháng lân cận vì có thể bị dời qua tuần đóng cửa)
+  let due = null;
+  for (let k = -2; k <= 1 && !due; k++) {
+    const a = anchorIn(shiftMonth(friday, k), day);
+    if (payFriday(a) === friday) due = a;
   }
-  const idx = openWeeks.length - 1;
-  const pos = idx % cycleWeeks;
-  const cycle = openWeeks.slice(idx - pos, idx + 1);
-  const weeks = cycle.map((w) => {
+  // Chu kỳ đang xét: chu kỳ kết thúc ở ngày chốt `due`, hoặc chu kỳ đang chạy (chứa ngày CN của tuần)
+  let cycleEndAnchor = due;
+  if (!cycleEndAnchor) {
+    const sun = addDays(friday, 2);
+    cycleEndAnchor = anchorIn(sun, day) > sun ? anchorIn(sun, day) : anchorIn(shiftMonth(sun, 1), day);
+  }
+  const cycleStart = anchorIn(shiftMonth(cycleEndAnchor, -1), day);
+  const cycleEnd = addDays(cycleEndAnchor, -1);
+  const base = { day, cycleStart, cycleEnd, payFriday: payFriday(cycleEndAnchor) };
+  if (current.closed && !due) return { status: 'closed_week', ...base };
+  if (employee.first_work_date && employee.first_work_date > cycleEnd) return { status: 'not_started', ...base };
+
+  // Các ngày làm (T6, T7, CN) trong chu kỳ, gom theo tuần
+  const byWeek = new Map();
+  const last = due ? cycleEnd : (addDays(friday, 2) < cycleEnd ? addDays(friday, 2) : cycleEnd);
+  for (let d = cycleStart; d <= last; d = addDays(d, 1)) {
+    const dow = new Date(d + 'T00:00:00Z').getUTCDay();
+    if (![5, 6, 0].includes(dow)) continue;
+    if (employee.first_work_date && d < employee.first_work_date) continue;
+    const wk = fridayOf(d);
+    if (getWeekInfo(wk).closed) continue;
+    if (!byWeek.has(wk)) byWeek.set(wk, []);
+    byWeek.get(wk).push(d);
+  }
+  const weeks = [...byWeek.entries()].map(([w, dates]) => {
     const info = w === friday ? current : getWeekInfo(w);
     const override = overrides[w] || null;
-    const r = { week: w, override, missing: false, absent: 0, absentDates: [] };
+    const r = { week: w, dates, override, missing: false, absent: 0, absentDates: [] };
     if (override) { r.absent = override === 'full' ? 0 : null; return r; }
     if (!info.exists) { r.missing = true; return r; }
-    for (let i = 0; i < 3; i++) {
-      const d = addDays(w, i);
-      if (d < employee.first_work_date) continue;
-      if ((info.statusByDate[d] || 'not_registered') !== 'worked') { r.absent++; r.absentDates.push(d); }
-    }
+    for (const d of dates) if ((info.statusByDate[d] || 'not_registered') !== 'worked') { r.absent++; r.absentDates.push(d); }
     return r;
   });
-  const cycleStart = cycle[0];
-  const cycleEnd = addDays(cycle[0], 7 * (cycleWeeks - 1) + 2);
-  const base = { weekInCycle: pos + 1, cycleWeeks, cycleStart, cycleEnd, weeks };
-  if (pos !== cycleWeeks - 1) return { status: 'not_due', ...base };
-  const missing = weeks.filter((x) => x.missing).map((x) => x.week);
-  if (missing.length) {
-    return { status: 'missing', ...base, cycleEnd: addDays(friday, 2), missing, note: `Thiếu dữ liệu tuần ${missing.map(dm).join(', ')}: tích Đủ hoặc Không đủ ở khung Chuyên cần` };
-  }
-  const notFull = weeks.some((x) => x.override === 'not_full');
   const absent = weeks.reduce((a, x) => a + (x.absent || 0), 0);
-  const absentDates = weeks.flatMap((x) => x.absentDates);
-  const eligible = !notFull && absent <= maxAbsent;
-  return { status: eligible ? 'eligible' : 'lost', ...base, cycleEnd: addDays(friday, 2), absent, absentDates, eligible, amount: eligible ? params.amount : 0 };
+  const res = { ...base, weeks, absent };
+  if (!due) return { status: 'not_due', ...res };
+  const missing = weeks.filter((x) => x.missing).map((x) => x.week);
+  if (missing.length) return { status: 'missing', ...res, missing, note: `Thiếu dữ liệu tuần ${missing.map(dm).join(', ')}: tích Đủ hoặc Không đủ ở khung Chuyên cần` };
+  const eligible = !weeks.some((x) => x.override === 'not_full') && absent <= maxAbsent;
+  return { status: eligible ? 'eligible' : 'lost', ...res, absentDates: weeks.flatMap((x) => x.absentDates), eligible, amount: eligible ? params.amount : 0 };
 }
 
 /**

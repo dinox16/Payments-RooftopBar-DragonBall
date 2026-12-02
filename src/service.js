@@ -79,9 +79,11 @@ class PayrollService {
       const dup = this.db.get('SELECT id FROM employees WHERE sheet_name=? AND id<>?', [sheetName, e.id || 0]);
       if (dup) throw new Error(`Đã có nhân viên tên "${sheetName}" trên sheet`);
       let id = e.id;
-      const vals = [String(e.full_name || sheetName).trim(), sheetName, e.phone || null, e.first_work_date || null, e.is_active === false || e.is_active === 0 ? 0 : 1];
-      if (id) this.db.run('UPDATE employees SET full_name=?, sheet_name=?, phone=?, first_work_date=?, is_active=? WHERE id=?', [...vals, id]);
-      else id = this.db.run('INSERT INTO employees(full_name, sheet_name, phone, first_work_date, is_active) VALUES (?,?,?,?,?)', vals).lastId;
+      const aday = e.attendance_day === '' || e.attendance_day === null || e.attendance_day === undefined ? null : Math.round(Number(e.attendance_day));
+      if (aday !== null && !(aday >= 1 && aday <= 31)) throw new Error('Ngày nhận chuyên cần phải từ 1 đến 31');
+      const vals = [String(e.full_name || sheetName).trim(), sheetName, e.phone || null, e.first_work_date || null, e.is_active === false || e.is_active === 0 ? 0 : 1, aday];
+      if (id) this.db.run('UPDATE employees SET full_name=?, sheet_name=?, phone=?, first_work_date=?, is_active=?, attendance_day=? WHERE id=?', [...vals, id]);
+      else id = this.db.run('INSERT INTO employees(full_name, sheet_name, phone, first_work_date, is_active, attendance_day) VALUES (?,?,?,?,?,?)', vals).lastId;
 
       if (e.hourly_rate !== undefined && e.hourly_rate !== null && e.hourly_rate !== '') {
         const rate = Math.round(Number(e.hourly_rate));
@@ -206,6 +208,8 @@ class PayrollService {
     const raw = JSON.stringify(matrix);
     this.db.tx(() => {
       const imp = this.db.run('INSERT INTO sheet_imports(work_week_id, source, raw_json, checksum) VALUES (?,?,?,?)', [w.id, source, raw, sha256(raw)]);
+      // Chỉ giữ 2 lần đồng bộ gần nhất của tuần cho database gọn (lưu nhanh hơn trên điện thoại)
+      this.db.run('DELETE FROM sheet_imports WHERE work_week_id=? AND id NOT IN (SELECT id FROM sheet_imports WHERE work_week_id=? ORDER BY id DESC LIMIT 2)', [w.id, w.id]);
       for (const en of entries) {
         const emp = byName.get(keyName(en.name));
         if (!emp) { unknown.push(en.name); continue; }

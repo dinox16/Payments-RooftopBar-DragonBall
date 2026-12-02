@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS employees (
   sheet_name      TEXT NOT NULL UNIQUE,
   phone           TEXT,
   first_work_date TEXT,
+  attendance_day  INTEGER,                 -- ngày chốt chuyên cần hằng tháng (vd. 15)
   is_active       INTEGER NOT NULL DEFAULT 1,
   created_at      TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -212,7 +213,7 @@ const DEFAULT_RULES = [
   ['MEAL', 'Tiền ăn', 'all', { in_from: 960, in_to: 1020, out_at: 1440, long_amount: 30000, short_amount: 10000 }],
   ['FUEL', 'Tiền xăng', 'all', { amount: 10000 }],
   ['FIXED_DAILY', 'Cộng cố định mỗi ngày đi làm', 'assigned', { amount: 80000 }],
-  ['ATTENDANCE', 'Chuyên cần', 'assigned', { amount: 200000, cycle_weeks: 4, max_absent_days: 1 }],
+  ['ATTENDANCE', 'Chuyên cần', 'assigned', { amount: 200000, default_day: 15, max_absent_days: 1 }],
 ];
 
 // Không tạo sẵn nhân viên: thêm ở trang Nhân viên, hoặc bấm "Thêm các tên này" sau khi đồng bộ sheet.
@@ -233,7 +234,7 @@ const DEFAULT_SETTINGS = {
 class Database {
   /**
    * Máy tính: open(filePath) đọc/ghi file bằng fs.
-   * Điện thoại: open(null, { bytes, persist, wasmBinary }) — bytes là dữ liệu đã giải mã, persist(bytes) được gọi mỗi lần lưu.
+   * Điện thoại: open(null, { bytes, persist, wasmBinary }) — bytes là dữ liệu đã giải mã, persist(getBytes) được gọi mỗi lần có thay đổi; gọi getBytes() để lấy dữ liệu khi cần ghi.
    */
   static async open(filePath, opts = {}) {
     let wasmBinary = opts.wasmBinary;
@@ -263,6 +264,8 @@ class Database {
     // Bản 1.1: mã BIN cho VietQR và đánh dấu đã chuyển tiền
     this.addColumn('banks', 'bin', 'TEXT');
     this.addColumn('payroll_items', 'paid_at', 'TEXT');
+    // Bản 1.7: chuyên cần theo tháng, mỗi người một ngày chốt
+    this.addColumn('employees', 'attendance_day', 'INTEGER');
     // Bản 1.6: tiền thưởng dùng chung bảng với tiền phạt
     this.addColumn('deductions', 'kind', "TEXT NOT NULL DEFAULT 'penalty'");
     // Bản 1.3: "Tai nạn nhỏ" đổi tên thành "Sự cố"
@@ -335,12 +338,24 @@ class Database {
     }
   }
 
+  /** Dồn chỗ trống trong database (sau nhiều lần tính lại) cho file nhỏ hơn. */
+  compact() {
+    this.raw.exec('PRAGMA foreign_keys = OFF;');
+    try { this.raw.exec('VACUUM;'); } finally { this.raw.exec('PRAGMA foreign_keys = ON;'); }
+  }
+
+  /** Toàn bộ database dạng byte (sql.js export() tắt foreign_keys nên bật lại ngay). */
+  snapshot() {
+    const bytes = this.raw.export();
+    this.raw.exec('PRAGMA foreign_keys = ON;');
+    return bytes;
+  }
+
   save() {
     if (!this.filePath && !this.persist) return;
-    const bytes = this.raw.export();
-    // sql.js export() tắt foreign_keys, bật lại sau mỗi lần ghi
-    this.raw.exec('PRAGMA foreign_keys = ON;');
-    if (this.persist) { this.persist(bytes); return; }
+    // Điện thoại: chỉ báo có thay đổi; bên lưu tự gọi snapshot() khi người dùng ngừng thao tác
+    if (this.persist) { this.persist(() => this.snapshot()); return; }
+    const bytes = this.snapshot();
     const fs = require('fs'); const path = require('path');
     const data = Buffer.from(bytes);
     const tmp = this.filePath + '.tmp';

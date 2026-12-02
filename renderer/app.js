@@ -30,9 +30,25 @@ async function call(method, ...args) {
   return r.value;
 }
 
+// Các thay đổi nhỏ (bấm +/−, chọn mưa, tip…): giao diện đổi ngay, gửi lần lượt ở phía sau,
+// và chỉ vẽ lại trang 1 lần sau thao tác cuối cùng → bấm liên tục không bị khựng.
+let editQueue = Promise.resolve();
+let editsPending = 0;
+let redrawTimer = null;
+function quickEdit(method, ...args) {
+  editsPending++;
+  clearTimeout(redrawTimer);
+  editQueue = editQueue.then(async () => {
+    try { weekData = await call(method, ...args); } catch (e) { toast(e.message, true); }
+    editsPending--;
+    if (!editsPending) redrawTimer = setTimeout(() => { if (!editsPending && state.view === 'week') drawWeek(); }, 250);
+  });
+  return editQueue;
+}
+
 async function busy(el, fn) {
   el && el.classList.add('busy');
-  try { return await fn(); } catch (e) { toast(e.message, true); return undefined; } finally { el && el.classList.remove('busy'); }
+  try { await editQueue; clearTimeout(redrawTimer); return await fn(); } catch (e) { toast(e.message, true); return undefined; } finally { el && el.classList.remove('busy'); }
 }
 
 function openDialog(html, onMount) {
@@ -305,10 +321,9 @@ function attendanceBlock(d, locked) {
   if (!list.length) return '';
   const row = (a) => {
     let info = '';
-    if (a.status === 'no_start') info = '<span class="note-warn">Chưa nhập ngày bắt đầu đi làm (trang Nhân viên)</span>';
-    else if (a.status === 'not_started') info = '<span class="sub">Chưa tới ngày bắt đầu đi làm</span>';
-    else if (a.status === 'closed_week') info = '<span class="sub">Tuần đóng cửa, không tính</span>';
-    else info = `<span class="sub">Tuần ${a.weekInCycle}/${a.cycleWeeks} · chu kỳ từ ${dm(a.cycleStart)}</span>`;
+    if (a.status === 'not_started') info = '<span class="sub">Chưa tới ngày bắt đầu đi làm</span>';
+    else if (a.status === 'closed_week') info = '<span class="sub">Tuần đóng cửa</span>';
+    else info = `<span class="sub">Chốt ngày ${a.day} · ${dm(a.cycleStart)}–${dm(a.cycleEnd)} · nhận tuần ${dm(a.payFriday)}</span>`;
     const weeks = (a.weeks || []).map((x) => {
       let v;
       if (x.missing || x.override) {
@@ -435,14 +450,16 @@ function bindWeek(locked) {
   main.querySelectorAll('select[data-rain]').forEach((s) => {
     s.onchange = () => {
       const emp = Number(s.closest('[data-emp]').dataset.emp); const day = s.closest('.ev').dataset.day;
-      busy(null, async () => { weekData = await call('setEvent', state.friday, emp, day, s.value || 'RAIN_FULL', s.value ? 1 : 0); drawWeek(); });
+      s.classList.toggle('on', !!s.value);
+      quickEdit('setEvent', state.friday, emp, day, s.value || 'RAIN_FULL', s.value ? 1 : 0);
     };
   });
   main.querySelectorAll('.step button').forEach((b) => {
     b.onclick = () => {
       const st = b.closest('.step'); const emp = Number(b.closest('[data-emp]').dataset.emp); const day = b.closest('.ev').dataset.day;
       const n = Math.max(0, Number(st.querySelector('b').textContent) + Number(b.dataset.d));
-      busy(null, async () => { weekData = await call('setEvent', state.friday, emp, day, st.dataset.code, n); drawWeek(); });
+      st.querySelector('b').textContent = n; st.classList.toggle('on', n > 0);
+      quickEdit('setEvent', state.friday, emp, day, st.dataset.code, n);
     };
   });
   main.querySelectorAll('[data-item]').forEach((tr) => {
@@ -468,9 +485,9 @@ function bindWeek(locked) {
     if (ok === 'yes') busy(main, async () => { await call('unlock', state.friday); await renderWeek(); });
   };
   main.querySelectorAll('select[data-att]').forEach((sel) => {
-    sel.onchange = () => busy(main, async () => {
-      weekData = await call('setAttendanceOverride', state.friday, Number(sel.dataset.att), sel.dataset.week, sel.value || null);
-      drawWeek();
+    sel.onchange = () => busy(null, async () => {
+      sel.classList.toggle('att-miss', !sel.value);
+      quickEdit('setAttendanceOverride', state.friday, Number(sel.dataset.att), sel.dataset.week, sel.value || null);
       
     });
   });
@@ -485,7 +502,7 @@ function bindWeek(locked) {
     };
   });
   main.querySelectorAll('input[data-tip]').forEach((inp) => {
-    inp.onchange = () => busy(main, async () => { weekData = await call('setTip', state.friday, inp.dataset.tip, inp.value); drawWeek(); });
+    inp.onchange = () => quickEdit('setTip', state.friday, inp.dataset.tip, inp.value);
   });
   const qn = $('#qrNext');
   if (qn) qn.onclick = () => busy(main, async () => {
@@ -591,7 +608,7 @@ async function renderEmployees() {
     <div id="accMsg"></div>
     ${narrow() ? `<div class="ecards">${emps.map((e) => `<div class="ecard ${e.is_active ? '' : 'dim'}" data-edit="${e.id}">
       <div class="ecard-head"><b>${esc(e.sheet_name)}</b>${e.is_active ? '' : '<span class="tag">đã nghỉ</span>'}<span class="erate">${e.hourly_rate === null ? '<span class="missing">chưa có đơn giá</span>' : money(e.hourly_rate) + ' ₫/giờ'}</span></div>
-      <div class="etags">${e.rules.NIGHT ? '<span class="tag">22h30–24h</span>' : ''}${e.rules.ATTENDANCE ? '<span class="tag">Chuyên cần</span>' : ''}${e.rules.FIXED_DAILY ? `<span class="tag">+${money(e.rules.FIXED_DAILY.amount_override || 80000)}/ngày</span>` : ''}${e.rules.FUEL && e.rules.FUEL.amount_override ? `<span class="tag">Xăng ${money(e.rules.FUEL.amount_override)}</span>` : ''}</div>
+      <div class="etags">${e.rules.NIGHT ? '<span class="tag">22h30–24h</span>' : ''}${e.rules.ATTENDANCE ? `<span class="tag">Chuyên cần ngày ${e.attendance_day || 15}</span>` : ''}${e.rules.FIXED_DAILY ? `<span class="tag">+${money(e.rules.FIXED_DAILY.amount_override || 80000)}/ngày</span>` : ''}${e.rules.FUEL && e.rules.FUEL.amount_override ? `<span class="tag">Xăng ${money(e.rules.FUEL.amount_override)}</span>` : ''}</div>
       <div class="eacc">${e.account ? `${esc(e.account.account_holder)} · <span class="mono">${esc(e.account.account_number)}</span>` : '<span class="missing">chưa có tài khoản</span>'}</div></div>`).join('')}</div>` : `
     <div class="tablewrap"><table>
       <thead><tr><th>Tên trên sheet</th><th>Họ tên</th><th class="num">Đơn giá/giờ</th><th>Bắt đầu làm</th><th>Phụ cấp riêng</th><th>Tài khoản nhận lương</th><th></th></tr></thead>
@@ -599,8 +616,8 @@ async function renderEmployees() {
         <td><b>${esc(e.sheet_name)}</b>${e.is_active ? '' : ' <span class="tag">đã nghỉ</span>'}</td>
         <td>${esc(e.full_name)}</td>
         <td class="num">${e.hourly_rate === null ? '<span class="missing">chưa nhập</span>' : money(e.hourly_rate)}</td>
-        <td>${e.first_work_date ? dmy(e.first_work_date) : (e.rules.ATTENDANCE ? '<span class="missing">cần cho chuyên cần</span>' : '')}</td>
-        <td>${e.rules.NIGHT ? '<span class="tag">22h30–24h</span>' : ''}${e.rules.ATTENDANCE ? '<span class="tag">Chuyên cần</span>' : ''}${e.rules.FIXED_DAILY ? `<span class="tag">+${money(e.rules.FIXED_DAILY.amount_override || 80000)}/ngày</span>` : ''}${e.rules.FUEL && e.rules.FUEL.amount_override ? `<span class="tag">Xăng ${money(e.rules.FUEL.amount_override)}/ngày</span>` : ''}</td>
+        <td>${e.first_work_date ? dmy(e.first_work_date) : ''}</td>
+        <td>${e.rules.NIGHT ? '<span class="tag">22h30–24h</span>' : ''}${e.rules.ATTENDANCE ? `<span class="tag">Chuyên cần ngày ${e.attendance_day || 15}</span>` : ''}${e.rules.FIXED_DAILY ? `<span class="tag">+${money(e.rules.FIXED_DAILY.amount_override || 80000)}/ngày</span>` : ''}${e.rules.FUEL && e.rules.FUEL.amount_override ? `<span class="tag">Xăng ${money(e.rules.FUEL.amount_override)}/ngày</span>` : ''}</td>
         <td>${e.account ? `${esc(e.account.account_holder)}<br><span class="mono">${esc(e.account.account_number)}</span> · <span class="sub">${esc(e.account.bank_name)}</span>` : '<span class="missing">chưa có</span>'}</td>
         <td><button class="btn ghost" data-edit="${e.id}">Sửa</button></td></tr>`).join('')}</tbody></table></div>`}`;
   $('#addEmp').onclick = () => editEmployee(null);
@@ -635,7 +652,8 @@ async function editEmployee(e) {
       <label class="f"><span>Số điện thoại</span><input name="phone" value="${esc(e.phone || '')}"></label>
       <fieldset class="full"><legend>Phụ cấp riêng</legend>
         <label class="check"><input type="checkbox" name="r_night" ${e.rules.NIGHT ? 'checked' : ''}> Ca 22h30–24h tính 40.000/giờ (khi vào 16h–17h và ra 24h)</label>
-        <label class="check"><input type="checkbox" name="r_att" ${e.rules.ATTENDANCE ? 'checked' : ''}> Chuyên cần 200.000 mỗi chu kỳ 4 tuần (nghỉ tối đa 1 ngày)</label>
+        <label class="check"><input type="checkbox" name="r_att" ${e.rules.ATTENDANCE ? 'checked' : ''}> Chuyên cần mỗi tháng, nhận ngày
+          <input name="att_day" type="number" min="1" max="31" style="width:80px" value="${e.attendance_day || 15}"> hằng tháng (nghỉ tối đa 1 ngày)</label>
         <label class="check"><input type="checkbox" name="r_fixed" ${e.rules.FIXED_DAILY ? 'checked' : ''}> Cộng cố định mỗi ngày đi làm:
           <input name="fixed_amt" type="number" step="1000" style="width:110px" value="${e.rules.FIXED_DAILY ? e.rules.FIXED_DAILY.amount_override || 80000 : 80000}"> ₫</label>
         <label class="check">Tiền xăng riêng mỗi ngày đi làm:
@@ -666,7 +684,7 @@ async function editEmployee(e) {
       if (hasAcc && !banks.some((b) => b.name === f.bank.value.trim())) { d.querySelector('#empErr').textContent = 'Chọn ngân hàng đúng theo danh sách gợi ý (danh sách của mẫu chuyển khoản).'; return; }
       const payload = {
         id: e.id, sheet_name: f.sheet_name.value, full_name: f.full_name.value || f.sheet_name.value, phone: f.phone.value,
-        first_work_date: f.first_work_date.value || null, is_active: f.is_active.checked,
+        first_work_date: f.first_work_date.value || null, is_active: f.is_active.checked, attendance_day: f.r_att.checked ? Number(f.att_day.value) || 15 : (e.attendance_day || null),
         hourly_rate: f.hourly_rate.value === '' ? null : Number(f.hourly_rate.value), rate_from: f.rate_from.value || '2000-01-01', rules,
         account: hasAcc ? { account_holder: f.holder.value, account_number: f.number.value, bank_name: f.bank.value } : null,
       };
@@ -741,7 +759,7 @@ async function renderSettings() {
         ${amt('Tiền ăn các ca khác', 'MEAL.short_amount', R.MEAL.params.short_amount)}
         ${amt('Tiền xăng mỗi ngày', 'FUEL.amount', R.FUEL.params.amount)}
         ${amt('Cộng cố định mặc định mỗi ngày', 'FIXED_DAILY.amount', R.FIXED_DAILY.params.amount)}
-        ${amt('Chuyên cần mỗi chu kỳ 4 tuần', 'ATTENDANCE.amount', R.ATTENDANCE.params.amount)}
+        ${amt('Chuyên cần mỗi tháng', 'ATTENDANCE.amount', R.ATTENDANCE.params.amount)}
       </div>
       <div class="amounts">
         ${s.allowances.map((a) => amt(esc(a.name) + (a.max_per_day ? ' (tối đa 1 lần/ngày)' : ' (mỗi lần)'), 'AL.' + a.code, a.default_amount)).join('')}
